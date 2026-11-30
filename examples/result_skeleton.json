@@ -1,0 +1,275 @@
+{
+  "_example": "EXAMPLE SKELETON — 示例（示意），不是平台案例结果。 Shape of a result.json produced by `docparse run` (pipeline 1.0.0, minipdf backend) for a case whose output_contract requires answer/key_results/evidence/limitations. Values are taken from a real local run on colbert.pdf; arrays are shortened and the answer fields are left as placeholders for the agent to fill. `_example` is added by this file and is not written by the tool.",
+  "case_id": "judge-colbert-001",
+  "answer": "",
+  "key_results": [
+    {
+      "metric": "",
+      "value": "",
+      "setting": ""
+    }
+  ],
+  "evidence": [
+    {
+      "anchor_id": "claim_001",
+      "kind": "block",
+      "pdf_page": 4,
+      "bbox": [307.28, 326.58, 525.54, 377.15],
+      "quote": "edge types in the training set to choose the top-N edges in Section 2.3.",
+      "method": "minipdf+layout",
+      "verified": true
+    }
+  ],
+  "limitations": "",
+  "status": "success",
+  "document": {
+    "title": "ColBERT: Efficient and Effective Passage Search via Contextualized Late Interaction over BERT",
+    "title_confidence": 0.95,
+    "authors": ["Omar Khattab", "Matei Zaharia"],
+    "author_line": "Omar Khattab , Matei Zaharia",
+    "affiliations": ["Computer Science Department, Stanford University"],
+    "emails": ["okhattab@cs.stanford.edu"],
+    "abstract": "Recent progress in Natural Language Understanding (NLU) is driving fast-paced advances in Information Retrieval (IR) …",
+    "abstract_label_detected": true,
+    "keywords": [],
+    "language": "en",
+    "pdf_page_count": 10,
+    "metadata": {},
+    "backend": "minipdf",
+    "encrypted": false,
+    "needs_pass": false
+  },
+  "parse": {
+    "counts": {
+      "page_count": 10,
+      "line_count": 935,
+      "block_count": 115,
+      "section_count": 26,
+      "table_count": 3,
+      "formula_count": 3,
+      "figure_count": 6,
+      "caption_count": 10,
+      "reference_count": 42,
+      "footnote_count": 27,
+      "header_footer_count": 0,
+      "table_cell_count": 101
+    },
+    "body_font_size": 9.0,
+    "columns": [
+      {
+        "pdf_page": 1,
+        "columns": 2,
+        "column_lefts": [53.32, 288.59],
+        "confidence": 0.768,
+        "body_lines": 95
+      }
+    ],
+    "headers_footers": [],
+    "printed_page_offset": 0,
+    "ocr": {
+      "requested_pages": [],
+      "attempted_pages": [],
+      "performed": false,
+      "pages": [],
+      "status": "not_needed",
+      "reason": null
+    },
+    "formula_numbering": {
+      "numbers_seen": [1, 2, 3],
+      "continuity_gaps": [{"after": 1, "next": 3}],
+      "note": "gaps are reported, not repaired"
+    },
+    "table_detection": {
+      "table_count": 3,
+      "merged_across_pages": 0
+    },
+    "cross_page_continuations": [
+      {
+        "from_block": "p009_b0xx",
+        "to_block": "p010_b000",
+        "from_page": 9,
+        "to_page": 10,
+        "joined_preview": "… each query is encoded once and matched against pre-computed …",
+        "note": "raw text is NOT merged; both blocks keep page anchors"
+      }
+    ]
+  },
+  "sections": [
+    {
+      "section_id": "sec_001",
+      "title": "ABSTRACT",
+      "level": 1,
+      "number": null,
+      "pdf_page_start": 1,
+      "pdf_page_end": 1,
+      "heading_bbox": [53.8, 172.29, 111.94, 182.87],
+      "run_in_body": null,
+      "segmentation_evidence": {
+        "rule": "named_heading",
+        "font_size": 10.91,
+        "body_font_size": 9.0,
+        "bold": false,
+        "quote": "ABSTRACT",
+        "confidence": 0.65,
+        "needs_review": true
+      },
+      "children": [],
+      "parent_id": null,
+      "block_count": 3
+    }
+  ],
+  "tables": [
+    {
+      "table_id": "tab_007_003",
+      "page_start": 7,
+      "page_end": 7,
+      "n_rows": 13,
+      "n_cols": 3,
+      "header_rows": 1,
+      "bbox": [53.8, 86.9, 319.07, 300.0],
+      "cells": [
+        {"row": 0, "col": 0, "rowspan": 1, "colspan": 1, "text": "Metho d", "bbox": [53.8, 86.9, 319.07, 94.63]},
+        {"row": 1, "col": 0, "rowspan": 1, "colspan": 1, "text": "BM25 ( ocial)", "bbox": [53.8, 96.0, 319.07, 104.0]}
+      ],
+      "markdown": "| Metho d | MRR@10 (De v ) | MRR@10 (Eval) |\n| --- | --- | --- |\n| BM25 ( ocial) | 16.7 | 16.5 |",
+      "html": "<table>\n<tr><th>Metho d</th><th>MRR@10 (De v )</th><th>MRR@10 (Eval)</th></tr>\n</table>",
+      "method": "whitespace_columns",
+      "needs_review": true,
+      "empty_cell_count": 2,
+      "caption": "Table 1: “Re-ranking” results on MS MARCO. Each neural model re-ranks the official …",
+      "caption_id": "cap_007_001",
+      "section_id": null
+    }
+  ],
+  "formulas": [
+    {
+      "formula_id": "eq_004_001",
+      "number": "1",
+      "pdf_page": 4,
+      "bbox": [327.25, 573.6, 558.2, 583.97],
+      "text_linear": "E _{q} : = Normalize ¹ CNN ¹ BERT ¹ “ » Q ¼ q _{0} q _{1} : : : q _{l} ## : : : #” º º º (1)",
+      "raw": "Eq := Normalize¹ CNN¹ BERT¹“»Q¼q0q1:::ql##:::#”º º º (1)",
+      "markup": "E _{q} : = Normalize ¹ CNN ¹ BERT ¹ “ » Q ¼ q _{0} q _{1} : : : q _{l} ## : : : #” º  º  º (1)",
+      "symbols": [],
+      "font_size": 8.97,
+      "centered": false,
+      "evidence_rule": "equation_number",
+      "needs_review": true,
+      "latex_guess": {
+        "latex": "E _{q} : = Normalize ¹ CNN ¹ BERT ¹ “ » Q ¼ q _{0} q _{1} : : : q _{l} ## : : : #” º º º (1)",
+        "confidence": 0.2,
+        "note": "best-effort symbol transliteration; structure is not parsed into fractions/roots because glyph geometry alone is ambiguous"
+      },
+      "lines": [{"text": "Eq := Normalize¹ CNN¹ BERT¹“»Q¼q0q1:::ql##:::#”º º º (1)"}]
+    }
+  ],
+  "figures": [
+    {
+      "figure_id": "fig_002_2",
+      "label": "Figure 2",
+      "number": "2",
+      "caption": "Figure 2: Schematic diagrams illustrating query–document matching paradigms in neural IR. …",
+      "caption_bbox": [53.8, 200.0, 319.07, 260.0],
+      "pdf_page": 2,
+      "image_bbox": [60.0, 70.0, 315.0, 195.0],
+      "caption_id": "cap_002_001",
+      "needs_review": false
+    }
+  ],
+  "references": {
+    "section_id": "sec_022",
+    "heading": "REFERENCES",
+    "entry_count": 42,
+    "method": "numbered_or_author_year_entry_start_at_left_margin_with_continuations",
+    "entries": [
+      {
+        "reference_id": "ref_010_001",
+        "raw": "[1] Firas Abuzaid, Geet Sethi, Peter Bailis, and Matei Zaharia. 2019. To Index or Not to Index: Optimizing Exact Maximum Inner Product Search. In ICDE. IEEE, 1250–1261.",
+        "pdf_page": 10,
+        "bbox": [57.04, 152.15, 294.04, 174.85],
+        "line_count": 3,
+        "needs_review": false
+      }
+    ]
+  },
+  "footnotes": [
+    {"pdf_page": 1, "text": "for profit or commercial advantage and that copies bear this notice …", "bbox": [53.8, 636.73, 294.05, 643.5], "font_size": 6.9, "evidence_rule": "small_font_in_bottom_band", "needs_review": true}
+  ],
+  "evidence_summary": {
+    "anchor_count": 222,
+    "verified_count": 221
+  },
+  "validation": {
+    "anchors_checked": 222,
+    "anchors_verified": 221,
+    "anchor_verbatim_ratio": 0.9955,
+    "unverified_anchors": [
+      {"anchor_id": "p008_b0xx", "kind": "block", "pdf_page": 8, "reason": "quote not found in page text", "quote": "…"}
+    ],
+    "reading_order_violations": [],
+    "header_footer_leaks": [],
+    "coverage": [
+      {"pdf_page": 1, "layer_chars": 4961, "captured_chars": 5514, "ratio": 1.0}
+    ],
+    "low_coverage_pages": [],
+    "table_findings": [
+      {"table_id": "tab_007_003", "issues": ["heuristic_method_needs_review"]},
+      {"table_id": "tab_007_001", "issues": ["heuristic_method_needs_review"]},
+      {"table_id": "tab_009_004", "issues": ["heuristic_method_needs_review"]}
+    ],
+    "formula_numbering_gaps": [{"after": 1, "next": 3}],
+    "sections_without_content": ["sec_004", "sec_005", "sec_006"],
+    "checks": {
+      "anchor_verbatim": false,
+      "reading_order_monotone": true,
+      "no_header_footer_leak": true,
+      "coverage_ok": true,
+      "tables_ok": false,
+      "formula_numbering_ok": false
+    }
+  },
+  "sources": [
+    {
+      "type": "pdf",
+      "path": "/input/colbert.pdf",
+      "pages": 10,
+      "backend": "minipdf",
+      "extraction": "text layer",
+      "printed_page_offset": 0,
+      "note": "page anchors are 1-based PDF page indices; printed page = pdf_page + offset"
+    }
+  ],
+  "uncertainty": [
+    {
+      "item": "anchors_not_verbatim",
+      "reason": "some anchors could not be matched back to the page line inventory",
+      "pages": [8],
+      "impact": "medium",
+      "how_to_verify": "see validation_report.json:unverified_anchors"
+    },
+    {
+      "item": "heuristic_table_grid",
+      "reason": "no ruling lines: columns were inferred from whitespace",
+      "pages": [],
+      "impact": "medium",
+      "how_to_verify": "review tab_007_003, tab_007_001, tab_009_004"
+    },
+    {
+      "item": "low_confidence_headings",
+      "reason": "heading detection is heuristic",
+      "pages": [],
+      "impact": "low",
+      "how_to_verify": "review sec_001, sec_003, sec_004"
+    }
+  ],
+  "limitations": [],
+  "changes": ["generated by docparse 1.0.0", "backend=minipdf", "status=success"],
+  "generated_at": "2026-11-30T12:58:00Z",
+  "wall_time_s": 2.5,
+  "_docparse": {
+    "case_id": "judge-colbert-001",
+    "pipeline_version": "1.0.0",
+    "contract_fields": ["answer", "evidence", "key_results", "limitations"],
+    "note": "Run/parse writes the parse record at the top level; keys that collide with an output_contract field name (here `limitations`) are also copied under _docparse. Fill `answer`/`key_results` from evidence anchors and keep `status` honest: `anchor_verbatim` and `tables_ok` are REVIEW in this run, so a claim that relies on a table must be checked by hand."
+  }
+}
