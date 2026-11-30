@@ -1,24 +1,3 @@
-# PDF 文档解析 Skill（阅读01｜文献文档解析）
-
-**Public repository:** https://github.com/Sumnesoon/bohrium-reading-01-pdf-parsing
-
-参赛作品：Bohrium「阅读01｜文献文档解析」(`product-arena-08-3027d350`)。
-本仓库即提交的 Skill 包本体：`SKILL.md` 在根目录，可直接作为 skill 安装
-（平台安装到 `/skills/weekly-skill`，入口 `python3 scripts/docparse.py run --input /input --out /app/output`）。
-
-```
-SKILL.md                 技能入口（YAML frontmatter + 调用协议）
-scripts/                 docparse CLI + 后端/版面/结构/表格模块 + render_ocr
-vendor/minipdf.py        纯标准库 PDF 阅读器（无第三方依赖也能运行）
-references/              锚点格式、方法与局限、评测说明
-examples/ assets/        最小调用示例、结果骨架、流程模板
-tests/                   合成夹具生成、自检、baseline 对照、阅读器/OCR 检查
-USAGE.md README.md       完整用法与架构说明
-REVIEWER_GUIDE.md        评审 5 分钟导览
-```
-
----
-
 # docparse — page-anchored PDF document parsing for agents
 
 `docparse` turns one scientific PDF into a **verified, structured, page-anchored record**: text and
@@ -91,7 +70,7 @@ submission/                 ← Skill root, installed as /skills/weekly-skill
 ├── examples/      minimal_example.md  result_skeleton.json
 ├── assets/        pipeline.template.md
 ├── scripts/       docparse.py  docparse_backends.py  docparse_layout.py  docparse_structure.py
-│                  docparse_tables.py  render_ocr.py  winrt_pdf.ps1
+│                  docparse_tables.py  render_ocr.py
 ├── vendor/        minipdf.py   (pure-stdlib PDF reader)
 └── tests/         make_fixtures.py  selftest.py  bench.py  vendor_check.py  render_check.py
 tools/order_check.py          development-only order diagnostic (repo root, not shipped)
@@ -123,7 +102,7 @@ pip install pypdfium2 pillow   # rendering; Pillow also enables OCR preprocessin
 # OCR: tesseract-ocr (+ tesseract-ocr-chi-sim) | rapidocr-onnxruntime | easyocr
 ```
 
-Windows needs no wheels and no poppler: `scripts/winrt_pdf.ps1` uses PowerShell 5.1 with
+Windows needs no wheels and no poppler: `scripts/render_ocr.py` embeds a PowerShell 5.1
 `Windows.Data.Pdf` / `Windows.Media.Ocr`. Paths use `pathlib`; every render/OCR subprocess has a hard
 timeout; `render_ocr.py` returns error objects instead of raising.
 

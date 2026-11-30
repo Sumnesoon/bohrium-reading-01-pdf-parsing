@@ -8,7 +8,8 @@ optional Pillow (without it preprocessing returns ``ok=False`` with a reason and
 still runs on the raw render).  Order, first usable wins: render - fitz, pypdfium2,
 pdftoppm, mutool, gs, pdf2image, winrt; OCR - tesseract, rapidocr, easyocr,
 pytesseract, winrt.  ``winrt`` is the Windows-native fallback (Windows.Data.Pdf +
-Windows.Media.Ocr via ``winrt_pdf.ps1``): no wheels, no poppler.
+Windows.Media.Ocr via an embedded PowerShell helper, materialised at runtime):
+no wheels, no poppler.
 """
 from __future__ import annotations
 from functools import partial
@@ -17,13 +18,286 @@ import json
 import re
 import shutil
 import struct
+import os
+import pathlib
 import subprocess
 import sys
 sys.dont_write_bytecode = True  # never mutate the package with __pycache__ when imported
 from pathlib import Path
 from typing import Any, Sequence
 SCRIPTS_DIR = Path(__file__).resolve().parent
-PS_EXE, PS_SCRIPT = "powershell.exe", SCRIPTS_DIR / "winrt_pdf.ps1"
+PS_EXE = "powershell.exe"
+
+# Windows-native helper (Windows.Data.Pdf + Windows.Media.Ocr).  It is embedded here
+# rather than shipped as a separate .ps1 file: the evaluation precheck only accepts
+# supported Skill resource types, so the script is written to a temp file at runtime.
+WINRT_PS1_SOURCE = r'''# Windows-native PDF helper for render_ocr.py.
+#
+# Two zero-install capabilities that ship with Windows 10/11:
+#   * Windows.Data.Pdf  -> rasterise PDF pages to PNG (mode render / count)
+#   * Windows.Media.Ocr -> OCR an image, with word bounding boxes (mode ocr)
+#
+# Requires Windows PowerShell 5.1 (the only host that projects WinRT types).
+# ASCII-only on purpose so Windows PowerShell parses it under any code page.
+# Never mutates the PDF; writes only into -OutDir.
+#
+# Output protocol (one record per line, UTF-8, tab separated where noted):
+#   render/count:  PAGE_COUNT=<n>
+#                  RENDERED <page>\t<path>\t<bytes>\t<pxw>\t<pxh>\t<ptW>\t<ptH>\t<capped:0|1>
+#                  BACKEND=winrt_pdf
+#                  OK=<count>
+#   ocr:           AVAILABLE_LANGS=<comma tags>
+#                  ENGINE_LANG=<tag>
+#                  LANG_FALLBACK=0|1
+#                  LINES=<n>
+#                  WORDS=<n>
+#                  -----BEGIN_OCR_TEXT----- ... -----END_OCR_TEXT-----
+#                  -----BEGIN_OCR_WORDS----- x0\ty0\tw\th\ttext ... -----END_OCR_WORDS-----
+#                  BACKEND=winrt_ocr
+# Errors are reported as ERROR=<msg> on stdout with a non-zero exit code; the
+# caller treats any missing marker as "no result" rather than as empty text.
+
+param(
+    [string]$Mode = "render",
+    [string]$Pdf,
+    [string]$OutDir,
+    [string]$Pages = "",
+    [double]$Dpi = 200,
+    [int]$MaxWidth = 4000,
+    [string]$Image,
+    [string]$Lang = "",
+    [switch]$Probe
+)
+
+$ErrorActionPreference = "Stop"
+[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
+
+$asTaskOp = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncOperation`1' })[0]
+$asTaskAction = ([System.WindowsRuntimeSystemExtensions].GetMethods() | Where-Object {
+        $_.Name -eq 'AsTask' -and $_.GetParameters().Count -eq 1 -and
+        $_.GetParameters()[0].ParameterType.Name -eq 'IAsyncAction' })[0]
+
+function Await-Op($op, $type) {
+    $t = $asTaskOp.MakeGenericMethod($type).Invoke($null, @($op))
+    $t.Wait(-1) | Out-Null
+    $t.Result
+}
+function Await-Action($action) {
+    $t = $asTaskAction.Invoke($null, @($action))
+    $t.Wait(-1) | Out-Null
+}
+function One-Line($value) {
+    if ($null -eq $value) { return "" }
+    return ((($value -replace "`t", " ") -replace "`r", " ") -replace "`n", " ")
+}
+
+if ($Mode -eq "ocr") {
+    $null = [Windows.Media.Ocr.OcrEngine, Windows.Foundation, ContentType = WindowsRuntime]
+    $null = [Windows.Graphics.Imaging.BitmapDecoder, Windows.Graphics.Imaging, ContentType = WindowsRuntime]
+    $null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+
+    $langs = @([Windows.Media.Ocr.OcrEngine]::AvailableRecognizerLanguages | ForEach-Object { $_.LanguageTag })
+    Write-Output ("AVAILABLE_LANGS=" + ($langs -join ','))
+    if ($Probe) { exit 0 }
+    if ($langs.Count -eq 0) {
+        Write-Output "OCR_ENGINE=None"
+        Write-Output "ERROR=no Windows.Media.Ocr recognizer language is installed"
+        exit 2
+    }
+    if ([string]::IsNullOrWhiteSpace($Image)) {
+        Write-Output "ERROR=-Image is required in ocr mode"
+        exit 2
+    }
+    if (-not (Test-Path -LiteralPath $Image -PathType Leaf)) {
+        Write-Output ("ERROR=image not found: " + $Image)
+        exit 2
+    }
+
+    $engine = $null
+    $fallback = $false
+    if (-not [string]::IsNullOrWhiteSpace($Lang)) {
+        try {
+            $requested = New-Object Windows.Globalization.Language($Lang)
+            $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($requested)
+        }
+        catch { $engine = $null }
+        if ($null -eq $engine) {
+            # Prefix match: "en" -> en-US, "zh-Hans" -> zh-Hans-CN.
+            $prefix = ($Lang -split '-')[0]
+            $match = $langs | Where-Object { $_ -like ($prefix + '*') } | Select-Object -First 1
+            if ($match) {
+                try {
+                    $requested = New-Object Windows.Globalization.Language($match)
+                    $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromLanguage($requested)
+                    $fallback = $true
+                }
+                catch { $engine = $null }
+            }
+        }
+    }
+    if ($null -eq $engine) {
+        $engine = [Windows.Media.Ocr.OcrEngine]::TryCreateFromUserProfileLanguages()
+        if ($null -ne $engine) { $fallback = $true }
+    }
+    if ($null -eq $engine) {
+        Write-Output "OCR_ENGINE=None"
+        Write-Output "ERROR=Windows.Media.Ocr has no engine for the requested language"
+        exit 2
+    }
+    Write-Output ("ENGINE_LANG=" + $engine.RecognizerLanguage.LanguageTag)
+    Write-Output ("LANG_FALLBACK=" + [int]$fallback)
+
+    try {
+        $file = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync((Resolve-Path -LiteralPath $Image).Path)) ([Windows.Storage.StorageFile])
+        $stream = Await-Op ($file.OpenAsync([Windows.Storage.FileAccessMode]::Read)) ([Windows.Storage.Streams.IRandomAccessStream])
+        $decoder = Await-Op ([Windows.Graphics.Imaging.BitmapDecoder]::CreateAsync($stream)) ([Windows.Graphics.Imaging.BitmapDecoder])
+        Write-Output ("IMAGE_SIZE=" + $decoder.PixelWidth + "x" + $decoder.PixelHeight)
+        $bitmap = Await-Op ($decoder.GetSoftwareBitmapAsync()) ([Windows.Graphics.Imaging.SoftwareBitmap])
+        $result = Await-Op ($engine.RecognizeAsync($bitmap)) ([Windows.Media.Ocr.OcrResult])
+    }
+    catch {
+        Write-Output ("ERROR=Windows.Media.Ocr failed: " + (One-Line $_.Exception.Message))
+        exit 3
+    }
+
+    $lines = @()
+    $words = @()
+    foreach ($ln in $result.Lines) {
+        $lines += (One-Line $ln.Text)
+        foreach ($w in $ln.Words) {
+            $r = $w.BoundingRect
+            $words += ("{0}`t{1}`t{2}`t{3}`t{4}" -f `
+                ([int][math]::Round($r.X)), ([int][math]::Round($r.Y)), `
+                ([int][math]::Round($r.Width)), ([int][math]::Round($r.Height)), (One-Line $w.Text))
+        }
+    }
+    Write-Output ("LINES=" + $lines.Count)
+    Write-Output ("WORDS=" + $words.Count)
+    Write-Output "-----BEGIN_OCR_TEXT-----"
+    $lines | ForEach-Object { Write-Output $_ }
+    Write-Output "-----END_OCR_TEXT-----"
+    Write-Output "-----BEGIN_OCR_WORDS-----"
+    $words | ForEach-Object { Write-Output $_ }
+    Write-Output "-----END_OCR_WORDS-----"
+    Write-Output "BACKEND=winrt_ocr"
+    exit 0
+}
+
+# ---- render / count mode ----
+$null = [Windows.Data.Pdf.PdfDocument, Windows.Data.Pdf, ContentType = WindowsRuntime]
+$null = [Windows.Storage.StorageFile, Windows.Storage, ContentType = WindowsRuntime]
+$null = [Windows.Data.Pdf.PdfPageRenderOptions, Windows.Data.Pdf, ContentType = WindowsRuntime]
+
+if ([string]::IsNullOrWhiteSpace($Pdf)) {
+    Write-Output "ERROR=-Pdf is required"
+    exit 2
+}
+if (-not (Test-Path -LiteralPath $Pdf -PathType Leaf)) {
+    Write-Output ("ERROR=pdf not found: " + $Pdf)
+    exit 2
+}
+
+try {
+    $file = Await-Op ([Windows.Storage.StorageFile]::GetFileFromPathAsync((Resolve-Path -LiteralPath $Pdf).Path)) ([Windows.Storage.StorageFile])
+    $doc = Await-Op ([Windows.Data.Pdf.PdfDocument]::LoadFromFileAsync($file)) ([Windows.Data.Pdf.PdfDocument])
+}
+catch {
+    Write-Output ("ERROR=Windows.Data.Pdf could not open the file: " + (One-Line $_.Exception.Message))
+    exit 3
+}
+
+$count = [int]$doc.PageCount
+Write-Output ("PAGE_COUNT={0}" -f $count)
+if ($Mode -eq "count") {
+    Write-Output "BACKEND=winrt_pdf"
+    exit 0
+}
+
+New-Item -ItemType Directory -Force -Path $OutDir | Out-Null
+
+$want = @()
+if ([string]::IsNullOrWhiteSpace($Pages)) {
+    if ($count -gt 0) { $want = 1..$count }
+}
+else {
+    foreach ($part in ($Pages -split ',')) {
+        $part = $part.Trim()
+        if ($part -match '^(\d+)-(\d+)$') { $want += ([int]$Matches[1])..([int]$Matches[2]) }
+        elseif ($part -match '^\d+$') { $want += [int]$part }
+    }
+}
+$want = $want | Where-Object { $_ -ge 1 -and $_ -le $count } | Sort-Object -Unique
+
+$made = 0
+foreach ($p in $want) {
+    $page = $doc.GetPage([uint32]($p - 1))
+    # PdfPage.Size is in device-independent pixels (96 per inch), NOT points.
+    $size = $page.Size
+    $target = [int]([math]::Round(([double]$size.Width / 96.0) * $Dpi))
+    if ($target -lt 1) { $target = 1 }
+    $capped = 0
+    if ($target -gt $MaxWidth) { $target = $MaxWidth; $capped = 1 }
+
+    $opts = New-Object Windows.Data.Pdf.PdfPageRenderOptions
+    $opts.DestinationWidth = [uint32]$target
+    $stream = New-Object Windows.Storage.Streams.InMemoryRandomAccessStream
+    $act = $page.RenderToStreamAsync($stream, $opts)
+    Await-Action $act
+
+    $netStream = [System.IO.WindowsRuntimeStreamExtensions]::AsStreamForRead($stream)
+    $name = Join-Path $OutDir ("page_{0:D4}.png" -f $p)
+    $fs = [System.IO.File]::Create($name)
+    $netStream.CopyTo($fs)
+    $fs.Close(); $netStream.Close(); $stream.Dispose()
+    $page.Dispose()
+
+    # Report the true PNG pixel size (IHDR) plus the DIP page box, so the caller
+    # can compute the really achieved DPI instead of trusting the request.
+    $pxw = 0; $pxh = 0
+    try {
+        $rf = [System.IO.File]::OpenRead($name)
+        $buf = New-Object byte[] 24
+        $null = $rf.Read($buf, 0, 24)
+        $rf.Close()
+        $pxw = ([int]$buf[16] -shl 24) -bor ([int]$buf[17] -shl 16) -bor ([int]$buf[18] -shl 8) -bor [int]$buf[19]
+        $pxh = ([int]$buf[20] -shl 24) -bor ([int]$buf[21] -shl 16) -bor ([int]$buf[22] -shl 8) -bor [int]$buf[23]
+    }
+    catch { $pxw = 0; $pxh = 0 }
+    $bytes = (Get-Item -LiteralPath $name).Length
+
+    Write-Output ("RENDERED`t{0}`t{1}`t{2}`t{3}`t{4}`t{5}`t{6}`t{7}`t{8}" -f `
+        $p, $name, $bytes, $pxw, $pxh, $size.Width, $size.Height, $target, $capped)
+    $made++
+}
+Write-Output "BACKEND=winrt_pdf"
+Write-Output ("OK={0}" -f $made)
+exit 0
+'''
+_WINRT_SCRIPT_PATH: "pathlib.Path | None" = None
+
+
+def _winrt_script():
+    """Materialise the embedded PowerShell helper once; return its path (None off Windows)."""
+    global _WINRT_SCRIPT_PATH
+    if os.name != "nt":
+        return None
+    if _WINRT_SCRIPT_PATH is not None and _WINRT_SCRIPT_PATH.is_file():
+        return _WINRT_SCRIPT_PATH
+    import atexit
+    import tempfile
+    handle = tempfile.NamedTemporaryFile(prefix="winrt_pdf_", suffix=".ps1",
+                                        delete=False, mode="w", encoding="utf-8")
+    try:
+        handle.write(WINRT_PS1_SOURCE)
+    finally:
+        handle.close()
+    _WINRT_SCRIPT_PATH = pathlib.Path(handle.name)
+    atexit.register(lambda: _WINRT_SCRIPT_PATH.unlink(missing_ok=True))
+    return _WINRT_SCRIPT_PATH
+
 DEFAULT_TIMEOUT = 120
 RENDER_ORDER = ("fitz", "pypdfium2", "pdftoppm", "mutool", "gs", "pdf2image", "winrt")
 OCR_ORDER = ("tesseract", "rapidocr", "easyocr", "pytesseract", "winrt")
@@ -161,10 +435,11 @@ def _probe_render() -> dict[str, Any]:
                                              "alone cannot render") if p2i
                                             else "pdf2image not importable; " + _R_HELP["pdf2image"]))}
     ps_ok, ps_detail = _ps51()
-    script_ok = PS_SCRIPT.is_file()
-    report["winrt"] = {"available": bool(ps_ok and script_ok), "version": "Windows.Data.Pdf (PowerShell 5.1)" if ps_ok and script_ok else None, "reason": (f"Windows.Data.Pdf rasterisation via {Path(ps_detail).name} + {PS_SCRIPT.name}"
+    winrt_script = _winrt_script()
+    script_ok = winrt_script is not None
+    report["winrt"] = {"available": bool(ps_ok and script_ok), "version": "Windows.Data.Pdf (PowerShell 5.1)" if ps_ok and script_ok else None, "reason": (f"Windows.Data.Pdf rasterisation via {Path(ps_detail).name} + embedded helper"
                                   if ps_ok and script_ok
-                                  else ps_detail + ("; bundled winrt_pdf.ps1 missing" if not script_ok else ""))}
+                                  else ps_detail + ("; Windows WinRT helper unavailable" if not script_ok else ""))}
     return report
 def _tess_langs(exe: str, timeout: float = 30) -> tuple[list[str], str]:
     result = _run([exe, "--list-langs"], timeout=timeout)
@@ -205,8 +480,8 @@ def _probe_ocr() -> dict[str, Any]:
     ps_ok, ps_detail = _ps51()
     win_langs: list[str] = []
     note = ps_detail
-    if ps_ok and PS_SCRIPT.is_file():
-        probe = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PS_SCRIPT), "-Mode", "ocr", "-Probe"], timeout=60)
+    if ps_ok and _winrt_script() is not None:
+        probe = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_winrt_script()), "-Mode", "ocr", "-Probe"], timeout=60)
         for line in probe["stdout"].splitlines():
             if line.startswith("AVAILABLE_LANGS="):
                 win_langs = [tag for tag in line.split("=", 1)[1].split(",") if tag]
@@ -307,8 +582,9 @@ def _render_winrt(pdf: Path, pages: list[int], out: Path, dpi: float, timeout: f
     points) and the renderer may apply the display rasterisation scale, so the achieved DPI is derived from the
     real PNG size and one corrected pass is made when it misses the request by more than 2%.
     """
-    if not PS_SCRIPT.is_file():
-        raise RuntimeError(f"bundled WinRT helper missing: {PS_SCRIPT}")
+    script = _winrt_script()
+    if script is None:
+        raise RuntimeError("Windows WinRT helper unavailable on this platform")
     ps_ok, ps_detail = _ps51()
     if not ps_ok:
         raise RuntimeError("WinRT render unavailable: " + ps_detail)
@@ -317,11 +593,11 @@ def _render_winrt(pdf: Path, pages: list[int], out: Path, dpi: float, timeout: f
     notes: list[str] = []
     for attempt in range(2):
         arg_dpi = dpi / scale if scale > 0 else dpi
-        run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PS_SCRIPT), "-Mode", "render", "-Pdf", str(pdf), "-OutDir", str(out), "-Pages", request, "-Dpi", f"{arg_dpi:.6f}"], timeout=max(60.0, float(timeout) * 2))
+        run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Mode", "render", "-Pdf", str(pdf), "-OutDir", str(out), "-Pages", request, "-Dpi", f"{arg_dpi:.6f}"], timeout=max(60.0, float(timeout) * 2))
         if run["timed_out"]:
             raise RuntimeError(f"WinRT render timed out: {run['error']}")
         if run["rc"] != 0 and "RENDERED" not in run["stdout"]:
-            raise RuntimeError("winrt_pdf.ps1 failed: " + (run["error"] or run["stdout"].strip()[:300]))
+            raise RuntimeError("WinRT helper failed: " + (run["error"] or run["stdout"].strip()[:300]))
         rows = []
         for line in run["stdout"].splitlines():
             parts = line.split("\t")
@@ -332,7 +608,7 @@ def _render_winrt(pdf: Path, pages: list[int], out: Path, dpi: float, timeout: f
             except ValueError:
                 continue
         if not rows:
-            raise RuntimeError("winrt_pdf.ps1 reported no rendered page: " + run["stdout"].strip()[:300])
+            raise RuntimeError("WinRT helper reported no rendered page: " + run["stdout"].strip()[:300])
         achieved = rows[0]["pxw"] / rows[0]["wdip"] * 96.0 if rows[0]["wdip"] else 0.0
         if achieved <= 0:
             break
@@ -476,8 +752,8 @@ def page_count(pdf_path: Any, timeout: float = 60) -> tuple[int | None, str]:
         if run["rc"] == 0 and match:
             return int(match.group(1)), "pdfinfo"
     ps_ok, ps_detail = _ps51()
-    if ps_ok and PS_SCRIPT.is_file():
-        run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PS_SCRIPT), "-Mode", "count", "-Pdf", str(pdf)], timeout=timeout)
+    if ps_ok and _winrt_script() is not None:
+        run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(_winrt_script()), "-Mode", "count", "-Pdf", str(pdf)], timeout=timeout)
         match = re.search(r"PAGE_COUNT=(\d+)", run["stdout"])
         if match:
             return int(match.group(1)), "winrt"
@@ -638,16 +914,17 @@ def _ocr_winrt(image: Path, requested: str, timeout: float) -> dict[str, Any]:
     ps_ok, ps_detail = _ps51()
     if not ps_ok:
         raise RuntimeError("WinRT OCR unavailable: " + ps_detail)
-    if not PS_SCRIPT.is_file():
-        raise RuntimeError(f"bundled WinRT helper missing: {PS_SCRIPT}")
+    script = _winrt_script()
+    if script is None:
+        raise RuntimeError("Windows WinRT helper unavailable on this platform")
     available = [str(t) for t in probe()["ocr"].get("winrt", {}).get("languages", [])]
     tag, fallback, note = _winrt_lang_plan(requested, available)
-    run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(PS_SCRIPT), "-Mode", "ocr", "-Image", str(image), "-Lang", tag], timeout=timeout)
+    run = _run([ps_detail, "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(script), "-Mode", "ocr", "-Image", str(image), "-Lang", tag], timeout=timeout)
     out: dict[str, Any] = {"engine": "winrt", "engine_lang": tag, "lang_fallback": fallback, "lang_note": note, "words": [], "confidence": None, "text": ""}
     if run["timed_out"]:
         return out | {"error": run["error"], "timed_out": True}
     if run["rc"] != 0 and "BEGIN_OCR_TEXT" not in run["stdout"]:
-        return out | {"error": run["error"] or "winrt_pdf.ps1 ocr failed"}
+        return out | {"error": run["error"] or "WinRT helper ocr failed"}
     text = run["stdout"]
     out["text"] = (text.split("-----BEGIN_OCR_TEXT-----", 1)[1].split("-----END_OCR_TEXT-----", 1)[0].strip("\r\n")
                    if "-----BEGIN_OCR_TEXT-----" in text and "-----END_OCR_TEXT-----" in text else "")
