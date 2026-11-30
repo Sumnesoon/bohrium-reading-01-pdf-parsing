@@ -15,6 +15,8 @@ Origin is top-left, units are PDF points, y0 < y1.
 """
 
 from __future__ import annotations
+import sys as _sys
+_sys.dont_write_bytecode = True
 
 import io
 import math

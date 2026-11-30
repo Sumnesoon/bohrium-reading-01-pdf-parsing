@@ -35,6 +35,8 @@ the caller can downgrade confidence for those runs.
 """
 
 from __future__ import annotations
+import sys as _sys
+_sys.dont_write_bytecode = True
 
 import binascii
 import math

@@ -14,6 +14,8 @@ marked ``unreadable``.
 """
 
 from __future__ import annotations
+import sys as _sys
+_sys.dont_write_bytecode = True
 
 import html
 import re

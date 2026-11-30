@@ -19,6 +19,8 @@ Design notes
 """
 
 from __future__ import annotations
+import sys as _sys
+_sys.dont_write_bytecode = True
 
 import re
 import unicodedata

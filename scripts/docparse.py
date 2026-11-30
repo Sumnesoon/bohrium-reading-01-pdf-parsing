@@ -18,6 +18,8 @@ changes.jsonl, run.log
 """
 
 from __future__ import annotations
+import sys as _sys
+_sys.dont_write_bytecode = True
 
 import argparse
 import json
