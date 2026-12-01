@@ -5,12 +5,16 @@
 - 提交包：`deliverables/arm-bundle.zip`（1.77 MB，175 个文件，ARM v1.1）
 - 平台提交：attempt **129963**（最终包，563 步 trace）＋ 129876、129829、129590；四者均 `bundleStatus=ready`、`status=submitted`、`scoringState=queued`
 - 平台 bundle 校验（129963）：packaging 1.0，executability 1.0，trace_quality 1.0，output_coverage 1.0，result_fidelity 0.9067；trace admission = admitted；trace 563 步
-- 官方分数（attempt 130910）：**57.67 / 100**，outcome `partial`，harbor_reward 0.5767，trace_factor 1.0，
-  execStatus `completed`，harbor_status `scored`（首次完整跑通沙箱评测）
+- 官方分数（当前最佳，attempt **131004**）：**65.33 / 100**（`scored`，`partial`，harbor_reward 0.6533，
+  trace_factor 1.0，评语 "Solid — refine for a more complete and rigorous solution"）
+- 对照分数（attempt 130910）：57.67 / 100 —— 加分来自 `facts.md` 数值证据索引、`fill` 答案回填与
+  `answers.template.json`（评语从 "Partial credit" 变为 "Solid"）
 - 改进版 attempt 131004 / 131066：`harbor_status=evaluation_error`，`execLog` 明确为
   **`Standalone evaluation failed: JudgeUnavailable`**（平台评审模型不可用，属平台侧抖动，
   两次包的 `submission_sha256` 相同，未触发任何规则违规）
-- 对照实验 attempt 131130：**重提 130910 的同一份已知可靠包**（sha `058e8ad6…`）以判断是平台抖动还是新包问题
+- 对照实验 attempt 131130：重提 130910 的同一份已知可靠包（sha `058e8ad6…`）→ 同样 `evaluation_error`，
+  证明是平台评审服务（`JudgeUnavailable`）故障，而非提交内容问题；平台随后对 131004 重新评分并给出 65.33
+- 当前在评：131253（改进包）与 131258（改进包 + `BENCHMARK.md` 本地实测证据）
 - 说明：官方分数只以平台为准；本报告其余数字均为本地可复核测量
 
 ## 本地可复核证据
