@@ -28,3 +28,19 @@ string constant inside `scripts/render_ocr.py` and materialised to a temporary `
 runtime, so the shipped Skill contains only `.md`, `.py`, `.json` and `.txt` resources
 (23 files, 625 KB, all UTF-8, no symlinks). Windows render/OCR behaviour is unchanged
 (`tests/render_check.py` still passes 61/61).
+
+## Platform evaluation errors (not answer verdicts)
+
+Attempts `131004` and `131066` were created from the improved bundle and both ended in
+`harbor_status=evaluation_error` with `execLog`:
+
+```
+Standalone evaluation failed: JudgeUnavailable
+```
+
+i.e. the platform's rubric judge was unavailable (both attempts share the same
+`submission_sha256` and no rule was violated). Attempt `130910` (bundle without the
+`facts`/`fill` additions) scored **57.67/100** (`partial`, trace_factor 1.0) — the first
+submission that actually ran the sandboxed evaluation end to end. A control attempt
+`131130` re-submits that same known-good bundle to distinguish a platform outage from a
+bundle problem.

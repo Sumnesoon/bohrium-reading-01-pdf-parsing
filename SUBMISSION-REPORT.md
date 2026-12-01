@@ -7,8 +7,10 @@
 - 平台 bundle 校验（129963）：packaging 1.0，executability 1.0，trace_quality 1.0，output_coverage 1.0，result_fidelity 0.9067；trace admission = admitted；trace 563 步
 - 官方分数（attempt 130910）：**57.67 / 100**，outcome `partial`，harbor_reward 0.5767，trace_factor 1.0，
   execStatus `completed`，harbor_status `scored`（首次完整跑通沙箱评测）
-- 改进版 attempt 131004：`harbor_status=evaluation_error`（评测 worker 未跑完，非答题判定）；已按平台约定
-  用同一份包重提为 **131066**，`state=evaluating`
+- 改进版 attempt 131004 / 131066：`harbor_status=evaluation_error`，`execLog` 明确为
+  **`Standalone evaluation failed: JudgeUnavailable`**（平台评审模型不可用，属平台侧抖动，
+  两次包的 `submission_sha256` 相同，未触发任何规则违规）
+- 对照实验 attempt 131130：**重提 130910 的同一份已知可靠包**（sha `058e8ad6…`）以判断是平台抖动还是新包问题
 - 说明：官方分数只以平台为准；本报告其余数字均为本地可复核测量
 
 ## 本地可复核证据
