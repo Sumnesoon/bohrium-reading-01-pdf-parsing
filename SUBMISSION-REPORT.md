@@ -5,7 +5,11 @@
 - 提交包：`deliverables/arm-bundle.zip`（1.77 MB，175 个文件，ARM v1.1）
 - 平台提交：attempt **129963**（最终包，563 步 trace）＋ 129876、129829、129590；四者均 `bundleStatus=ready`、`status=submitted`、`scoringState=queued`
 - 平台 bundle 校验（129963）：packaging 1.0，executability 1.0，trace_quality 1.0，output_coverage 1.0，result_fidelity 0.9067；trace admission = admitted；trace 563 步
-- 官方分数：尚未出分（queued）。本报告的任何数字都不是官方得分。
+- 官方分数（attempt 130910）：**57.67 / 100**，outcome `partial`，harbor_reward 0.5767，trace_factor 1.0，
+  execStatus `completed`，harbor_status `scored`（首次完整跑通沙箱评测）
+- 改进版 attempt 131004：`harbor_status=evaluation_error`（评测 worker 未跑完，非答题判定）；已按平台约定
+  用同一份包重提为 **131066**，`state=evaluating`
+- 说明：官方分数只以平台为准；本报告其余数字均为本地可复核测量
 
 ## 本地可复核证据
 
