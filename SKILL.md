@@ -174,7 +174,14 @@ Exit codes: `0` ok; `1` pipeline error or a failing validation check or `--grep`
 - [ ] `selftest` status known: `python3 scripts/docparse.py selftest` runs the bundled synthetic fixtures (exits 0 when they pass); `tests/vendor_check.py` and `tests/render_check.py` cover the reader and the render/OCR backends.
 - [ ] No file was invented, and nothing outside `/app/output` was modified.
 
-## 9. Known limits (observed on this code, not marketing)
+## 9. Measured evidence and known limits
+
+Local, reproducible measurements (synthetic fixtures with ground truth + real papers, baseline `pypdf`
+text dump vs this Skill, 3 repetitions) are in **`BENCHMARK.md`**: reading order vs truth 1.000 vs 0.455 on
+the interleaved two-column fixture, column-integrity violations 0 vs 19/229, table cells exact, formula
+numbers 4/4, anchors verbatim 0.995–1.000, self test 6/6. They are local numbers, not an official score.
+
+### Known limits (observed on this code, not marketing)
 
 - The bundled `minipdf` backend is a from-scratch reader. It loses some ligature sequences, so words can appear as `eective` (effective), `ne-tuning` (fine-tuning), and letter-spaced cells can read `T rain`, `Positi v e`. With PyMuPDF or pdfplumber present the text is cleaner.
 - Title detection takes the largest font group on page 1; a duplicated title run is fixed in this revision, but a two-column author/affiliation block can still make `authors` a partial list. Check `title_confidence` and `metadata_title` before trusting it.

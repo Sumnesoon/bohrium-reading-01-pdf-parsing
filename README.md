@@ -14,6 +14,8 @@ Challenge: Bohrium 「阅读01｜文献文档解析」 (`product-arena-08-3027d3
 Skill as `/skills/weekly-skill` and runs official DSH on three hidden fixed cases
 (`/input/case.json` + `task.md` + a real PDF); results go to `/app/output`.
 
+> 实测证据（本地可复现，非官方分数）：见 [BENCHMARK.md](BENCHMARK.md)。
+
 ## 1. The problem it solves
 
 A PDF is a drawing program's output, not a document. A naive extractor returns a wall of text in
@@ -240,3 +242,9 @@ Full parameters in [`references/method-and-limits.md`](references/method-and-lim
   the `pypdf` backend never reports `encrypted` (the bundled reader does).
 - **Still absent**: pdfplumber `find_tables` as a primary strategy, `{"unreadable": true}` cell
   marking, any aggregated score inside the Skill; `--work` is accepted but unused.
+
+
+## Measured evidence
+
+See [BENCHMARK.md](BENCHMARK.md) for the full baseline-vs-Skill table, definitions of every
+metric, the bundled-reader comparison and the render/OCR check results.
