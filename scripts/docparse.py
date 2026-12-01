@@ -9,6 +9,8 @@ Single entry point used by the agent.  Subcommands
    validate re-verify anchors, order, tables, coverage
    doctor   probe every backend / renderer / OCR engine
    tables   dump extracted tables as Markdown
+   facts    print the numeric evidence index (facts.md)
+   fill     merge the agent's answers into result.json (contract fields)
    selftest run the bundled synthetic fixtures
 
 Outputs (under --out): result.json, document.md, brief.md, pages.json, blocks.jsonl,
@@ -379,6 +381,7 @@ def run_pipeline(pdf_path: Path, out: Path, options: dict[str, Any]) -> dict[str
         "figures": figures,
         "references": references,
         "footnotes": footnotes,
+        "facts_summary": {"count": 0},
         "evidence_summary": {
             "anchor_count": len(evidence),
             "verified_count": sum(1 for item in evidence if item.get("verified")),
@@ -441,6 +444,13 @@ def run_pipeline(pdf_path: Path, out: Path, options: dict[str, Any]) -> dict[str
     write_json(out / "validation_report.json", validation)
     write_json(out / "capabilities.json", capabilities)
     write_text(out / "document.md", render_document_md(result, pages, table_rows))
+    facts = build_facts(pages, sections, table_rows, formulas)
+    write_jsonl(out / "facts.jsonl", facts)
+    write_text(out / "facts.md", render_facts_md(facts, (result["document"] or {}).get("title")))
+    result["facts_summary"] = {"count": len(facts),
+                               "kinds": {kind: sum(1 for f in facts if f["kind"] == kind)
+                                         for kind in ("sentence", "table_row", "table_caption",
+                                                      "formula")}}
     brief = render_brief(result)
     write_text(out / "brief.md", brief)
     add_change(out, "pipeline_complete", f"{counts}", ["result.json", "document.md", "brief.md"])
@@ -993,6 +1003,10 @@ def render_brief(result: dict[str, Any]) -> str:
                  f"tables={counts['table_count']} formulas={counts['formula_count']} "
                  f"figures={counts['figure_count']} references={counts['reference_count']} "
                  f"footnotes={counts['footnote_count']}")
+    facts_summary = result.get("facts_summary") or {}
+    if facts_summary.get("count"):
+        lines.append(f"- numeric evidence index: {facts_summary['count']} facts "
+                     f"({', '.join(f'{k}={v}' for k, v in (facts_summary.get('kinds') or {}).items() if v)}) -> facts.md")
     lines.append(f"- anchors: {result['evidence_summary']['verified_count']}"
                  f"/{result['evidence_summary']['anchor_count']} verified verbatim")
     abstract = document.get("abstract") or ""
@@ -1051,6 +1065,10 @@ def render_brief(result: dict[str, Any]) -> str:
                  "list what the paper does not report under `uncertainty`/`limitations`.")
     lines.append("3. Read more with `show --section/--page/--table/--formula/--grep` instead of "
                  "loading whole files.")
+    lines.append("4. `facts.md` indexes every quantitative sentence/table row/formula with its "
+                 "page anchor; answer from it first, then confirm context with `show`.")
+    lines.append("5. Write your answers with `fill --answers answers.json` (or `--set key=value`) "
+                 "so result.json keeps the parse record intact.")
     return "\n".join(lines)
 
 
@@ -1083,9 +1101,29 @@ def command_run(args: argparse.Namespace) -> int:
     if case:
         write_json(out / "case_snapshot.json", case)
     result = run_pipeline(pdf, out, options)
+    # a fill-in template for the task answer, so the agent only edits this file
+    fields = sorted(contract_fields(contract)) if contract else []
+    if not fields:
+        fields = ["answer", "key_results", "evidence", "uncertainty", "limitations", "sources"]
+    current = json.loads((out / "result.json").read_text(encoding="utf-8"))
+    # prefill what the pipeline already derived; only genuinely open fields stay null
+    template = {name: current.get(name) for name in fields}
+    template["_instructions"] = (
+        "Replace every null with the answer derived from the PDF (use facts.md and evidence "
+        "anchors; put unanswerable items under uncertainty/limitations instead of guessing), "
+        "then run: docparse.py fill --out <out> --answers answers.template.json")
+    write_json(out / "answers.template.json", template)
     print(json.dumps({"ok": True, "status": result["status"], "out": str(out),
                       "counts": result["parse"]["counts"],
-                      "validation": result["validation"].get("checks")},
+                      "facts": result.get("facts_summary"),
+                      "validation": result["validation"].get("checks"),
+                      "next_steps": [
+                          f"read {out / 'brief.md'} (compact digest)",
+                          f"answer from {out / 'facts.md'} + `show` anchors",
+                          f"fill {out / 'answers.template.json'} (nulls = still to answer), "
+                          f"then: docparse.py fill --out {out} --answers answers.template.json",
+                          f"re-check: docparse.py validate --out {out}",
+                      ]},
                      ensure_ascii=False, indent=2))
     return 0
 
@@ -1241,6 +1279,156 @@ def command_selftest(args: argparse.Namespace) -> int:
     return subprocess.call([sys.executable, str(script)])
 
 
+UNIT_RE = re.compile(
+    r"(?<![A-Za-z])(?:\d+(?:\.\d+)?)\s*(?:%|ms\b|s\b|GB\b|GiB\b|MB\b|MiB\b|KB\b|"
+    r"TB\b|FLOPs?\b|B\b|K\b|M\b|pt\b|px\b|\u00d7|x\b|\u00b0|\u03bcs\b|ns\b|"
+    r"hours?\b|minutes?\b|seconds?\b|epochs?\b|steps?\b|layers?\b|params?\b)")
+
+
+def build_facts(pages: list[dict[str, Any]], sections: list[dict[str, Any]],
+                tables: list[dict[str, Any]], formulas: list[dict[str, Any]],
+                limit: int = 400) -> list[dict[str, Any]]:
+    """Index the sentences, table rows and formulas that carry quantitative claims.
+
+    The agent answers questions such as "what dataset size / accuracy / hyper-parameter" by
+    reading this index instead of scanning the whole document; every fact keeps its page,
+    bbox and verbatim quote so the answer can cite it.
+    """
+    facts: list[dict[str, Any]] = []
+    section_titles = {section["section_id"]: section["title"] for section in sections}
+
+    def add(kind: str, page: int, bbox: list[float], quote: str, section_id: str | None,
+            extra: dict[str, Any] | None = None) -> None:
+        if len(facts) >= limit or not quote:
+            return
+        item = {"fact_id": f"fact_{len(facts) + 1:04d}", "kind": kind, "pdf_page": page,
+                "bbox": [round(float(v), 2) for v in bbox] if bbox else None,
+                "quote": quote[:400],
+                "section_id": section_id,
+                "section_title": section_titles.get(section_id or "", None),
+                "numbers": re.findall(r"[-+]?\d[\d,]*(?:\.\d+)?", quote)[:12]}
+        if extra:
+            item.update(extra)
+        facts.append(item)
+
+    for page in pages:
+        for block in page.get("blocks", []):
+            text = block.get("text") or ""
+            if len(text) < 12:
+                continue
+            for sentence in re.split(r"(?<=[.!?\u3002\uff01\uff1f])\s+|\n", text):
+                sentence = sentence.strip()
+                if len(sentence) < 12:
+                    continue
+                # publication years and page ranges are not quantitative claims
+                substantive = re.sub(r"\((?:19|20)\d{2}[a-z]?\)|(?:19|20)\d{2}(?=[.,;)\s])|"
+                                     r"\bpages?\s+\d[\d\u2013\-]*|arXiv:\d{4}\.\d{4,5}", "",
+                                     sentence)
+                numbers = re.findall(r"[-+]?\d[\d,]*(?:\.\d+)?", substantive)
+                if not numbers:
+                    continue
+                if re.match(r"^\s*(?:Proceedings|In\s+Proceedings|arXiv|Association for)",
+                            sentence, re.IGNORECASE) and len(numbers) < 2:
+                    continue
+                if len(numbers) < 2 and not UNIT_RE.search(sentence):
+                    continue
+                add("sentence", block["pdf_page"], block["bbox"], sentence,
+                    block.get("section_id"))
+    for table in tables:
+        caption = table.get("caption") or table["table_id"]
+        add("table_caption", table["page_start"], table["bbox"], caption, table.get("section_id"))
+        header = [cell["text"] for cell in table["cells"] if cell["row"] == 0]
+        for row in range(1, table["n_rows"]):
+            cells = [cell["text"] for cell in table["cells"] if cell["row"] == row]
+            if not any(re.search(r"\d", cell) for cell in cells):
+                continue
+            line = " | ".join(cells)
+            if header and row == 1:
+                line = " | ".join(f"{h}: {c}" for h, c in zip(header, cells) if h or c)
+            add("table_row", table["page_start"], table["bbox"],
+                f"{table['table_id']} r{row}: {line}", table.get("section_id"))
+    for formula in formulas:
+        if formula.get("numbers") or re.search(r"\d", formula.get("raw", "")):
+            number = f"({formula['number']})" if formula.get("number") else formula["formula_id"]
+            add("formula", formula["pdf_page"], formula["bbox"],
+                f"{number} {formula['text_linear']}", formula.get("section_id"))
+    return facts
+
+
+def render_facts_md(facts: list[dict[str, Any]], title: str | None) -> str:
+    lines = ["# Numeric evidence index", "",
+             f"Document: {title or 'untitled'} — {len(facts)} quantitative facts with page anchors.",
+             "Every line is a verbatim quote (or a table row) extracted from the PDF; cite the",
+             "page and quote when answering. Use `show --page/--section/--grep` for context.", ""]
+    current = object()
+    for fact in facts:
+        section = fact.get("section_title") or "(front matter / unattributed)"
+        if section != current:
+            lines.append(f"## {section}")
+            lines.append("")
+            current = section
+        anchor = f"p{fact['pdf_page']}"
+        lines.append(f"- [{fact['fact_id']} {anchor}] {fact['quote']}")
+    lines.append("")
+    return "\n".join(lines)
+
+
+def command_facts(args: argparse.Namespace) -> int:
+    out = Path(args.out)
+    path = out / "facts.md"
+    if not path.exists():
+        print(f"facts.md missing under {out}; run parse/run first", file=sys.stderr)
+        return 2
+    text = path.read_text(encoding="utf-8")
+    if args.max_chars:
+        text = text[: args.max_chars]
+    print(text)
+    return 0
+
+
+def command_fill(args: argparse.Namespace) -> int:
+    """Merge the agent's answers into result.json without touching the parse record."""
+    out = Path(args.out)
+    result_path = out / "result.json"
+    if not result_path.exists():
+        print(f"result.json missing under {out}; run parse/run first", file=sys.stderr)
+        return 2
+    result = json.loads(result_path.read_text(encoding="utf-8"))
+    updates: dict[str, Any] = {}
+    if args.answers:
+        payload = json.loads(Path(args.answers).read_text(encoding="utf-8"))
+        if not isinstance(payload, dict):
+            print("--answers must contain a JSON object", file=sys.stderr)
+            return 2
+        updates.update(payload)
+    for pair in args.set or []:
+        if "=" not in pair:
+            print(f"--set expects key=value, got {pair!r}", file=sys.stderr)
+            return 2
+        key, value = pair.split("=", 1)
+        stripped = value.strip()
+        if stripped.startswith(("[", "{")):
+            try:
+                updates[key] = json.loads(stripped)
+                continue
+            except Exception:
+                pass
+        updates[key] = value
+    if not updates:
+        print("nothing to fill: pass --answers FILE and/or --set key=value", file=sys.stderr)
+        return 2
+    for key, value in updates.items():
+        result[key] = value
+    meta = result.setdefault("_docparse", {})
+    changes = meta.setdefault("change_records", [])
+    changes.append({"at": utc_now(), "event": "answers_filled",
+                    "fields": sorted(updates), "note": "values supplied by the agent"})
+    write_json(result_path, result)
+    print(json.dumps({"ok": True, "filled_fields": sorted(updates), "path": str(result_path)},
+                     ensure_ascii=False, indent=2))
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog="docparse", description=__doc__,
                                      formatter_class=argparse.RawDescriptionHelpFormatter)
@@ -1297,6 +1485,18 @@ def build_parser() -> argparse.ArgumentParser:
     tables.add_argument("--out", required=True)
     tables.add_argument("--markdown", action="store_true")
     tables.set_defaults(func=command_tables)
+
+    facts = sub.add_parser("facts", help="print the numeric evidence index")
+    facts.add_argument("--out", required=True)
+    facts.add_argument("--max-chars", type=int, default=0)
+    facts.set_defaults(func=command_facts)
+
+    fill = sub.add_parser("fill", help="merge agent answers into result.json")
+    fill.add_argument("--out", required=True)
+    fill.add_argument("--answers", default=None, help="JSON object file with field values")
+    fill.add_argument("--set", action="append", default=None,
+                      help="key=value (repeatable; JSON values accepted)")
+    fill.set_defaults(func=command_fill)
 
     selftest = sub.add_parser("selftest", help="run bundled fixtures")
     selftest.set_defaults(func=command_selftest)

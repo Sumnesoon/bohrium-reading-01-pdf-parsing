@@ -17,7 +17,9 @@ Turn one PDF into a structured, verifiable record that an agent can answer from 
 - structure (`sections.json`, `tables.json`, `formulas.json`, `figures.json`, `references.json`, `footnotes.json`, `headers_footers.json`);
 - evidence (`evidence.jsonl`): one anchor per emitted element, each with a verbatim quote the validator re-checks;
 - `result.json`: top level = the case `output_contract` fields, plus `_docparse` holding the full parse record, status, sources, uncertainty, changes;
-- a token-cheap digest `brief.md` and targeted reads via `show`.
+- a token-cheap digest `brief.md`, a numeric evidence index `facts.md` (every sentence /
+  table row / formula carrying numbers, with page + bbox + quote) and targeted reads via `show`;
+- `fill`, which merges the task answers into `result.json` without touching the parse record.
 
 Everything is honest by construction: no invented text, no silently dropped content, no upgraded status.
 
@@ -51,14 +53,19 @@ python3 scripts/docparse.py run --input /input --out /app/output
 # 2) read the cheap digest first (title, section tree, counts, flags)
 python3 scripts/docparse.py brief --out /app/output --max-chars 6000
 
-# 3) pull only what the question needs, with anchors
+# 3) answer from the numeric evidence index (quantitative claims + anchors), then pull context
+python3 scripts/docparse.py facts --out /app/output --max-chars 12000
 python3 scripts/docparse.py show --out /app/output --page 1
 python3 scripts/docparse.py show --out /app/output --section sec_004
 python3 scripts/docparse.py show --out /app/output --table tab_004_002
 python3 scripts/docparse.py show --out /app/output --formula eq_003_001
 python3 scripts/docparse.py show --out /app/output --grep "batch size" --limit 5
 
-# 4) re-check the recorded verification state (exit 1 when any check fails)
+# 4) write the task answers into result.json (parse record is kept intact)
+python3 scripts/docparse.py fill --out /app/output --answers answers.json
+#    or: ... fill --out /app/output --set "answer=..." --set 'key_results=[...]'
+
+# 5) re-check the recorded verification state (exit 1 when any check fails)
 python3 scripts/docparse.py validate --out /app/output
 ```
 
@@ -83,6 +90,7 @@ All paths relative to `--out`:
 | `result.json` | `output_contract` fields at top level (when a contract exists) + `_docparse` (full parse record, `pipeline_version`, `contract_fields`) + `case_id`, `status`, `sources`, `uncertainty`, `limitations`, `changes` |
 | `document.md` | structured full text with `<!-- page N -->` markers, headings, tables, formulas |
 | `brief.md` | token-cheap digest: status, title, counts, abstract, section tree, tables, formulas, references, uncertainty, validation checks |
+| `facts.md` / `facts.jsonl` | numeric evidence index: every quantitative sentence, table row, caption and formula with `fact_id`, `pdf_page`, `bbox`, verbatim `quote`, `section_id`, extracted `numbers` |
 | `pages.json` | per page: size, rotation, `text_layer_chars`, `image_area_ratio`, column model, block count, warnings |
 | `blocks.jsonl` | one JSON object per paragraph block: `block_id, pdf_page, bbox, text, lines[], size, bold, line_count, reading_order, column, order_evidence, kind, section_id` |
 | `sections.json` | section tree with `level, number, pdf_page_start/end, heading_bbox, run_in_body, segmentation_evidence, parent_id, children, block_count` |
@@ -100,6 +108,17 @@ All paths relative to `--out`:
 | `ocr_pages/` | rendered (and preprocessed) page images, only when OCR was attempted |
 
 Artifact schemas at field level: see `USAGE.md`. Anchor rules: see `references/anchor-format.md`.
+
+## 4b. Answering the task (`facts` → `show` → `fill`)
+
+1. Read `brief.md` (≤6k chars) for the document orientation.
+2. Read `facts.md` — if a question asks for a number, dataset size, hyper-parameter, result,
+   year or comparison, the answer is almost always indexed there with its page anchor.
+3. Open only the needed context with `show --page/--section/--table/--formula/--grep`.
+4. Write the answers with `fill --answers answers.json` (JSON object of contract fields) or
+   repeated `--set key=value`. `fill` never touches `_docparse`/parse artifacts and appends a
+   change record.
+5. Run `validate`; failing checks must be reported as limits, not hidden.
 
 ## 5. How to fill `result.json` honestly
 
